@@ -1,0 +1,13 @@
+[Unit]
+Description=Benkei naginata-style kana input
+Documentation=https://github.com/eswai/benkei
+PartOf=graphical-session.target
+After=graphical-session.target omarchy-fcitx5.service
+
+[Service]
+ExecStart=/usr/bin/benkei daemon
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=graphical-session.target

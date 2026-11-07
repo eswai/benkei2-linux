@@ -1,0 +1,7 @@
+{
+  "tooltip.kana": "薙刀式: オン（かな入力）\nクリックで停止",
+  "tooltip.direct": "薙刀式: オン（直接入力 — HJでかな入力）\nクリックで停止",
+  "tooltip.suspended": "薙刀式: 停止中\nクリックで再開",
+  "tooltip.stopped": "Benkei が起動していません\nクリックで起動",
+  "tooltip.error": "薙刀式: %1"
+}

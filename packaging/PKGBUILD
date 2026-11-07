@@ -1,0 +1,42 @@
+# Maintainer: eswai
+pkgname=benkei
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Naginata-style kana input (薙刀式) for Omarchy / fcitx5"
+arch=(x86_64 aarch64)
+url="https://github.com/eswai/benkei"
+license=(GPL-3.0-or-later)
+depends=(gcc-libs glibc fcitx5 fcitx5-mozc wtype)
+makedepends=(cargo git)
+optdepends=('omarchy: bar widget (benkei omarchy-setup)')
+install=benkei.install
+source=("$pkgname::git+$url.git#tag=v$pkgver")
+sha256sums=('SKIP')
+
+# Build from the local checkout instead: BENKEI_LOCAL=1 makepkg -si
+if [[ -n $BENKEI_LOCAL ]]; then
+  source=("$pkgname::git+file://$(realpath "$startdir/..")")
+fi
+
+prepare() {
+  cd "$pkgname"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd "$pkgname"
+  export RUSTUP_TOOLCHAIN=stable CARGO_TARGET_DIR=target
+  cargo build --frozen --release
+}
+
+check() {
+  cd "$pkgname"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo test --frozen
+}
+
+package() {
+  cd "$pkgname"
+  make DESTDIR="$pkgdir" PREFIX=/usr install
+}

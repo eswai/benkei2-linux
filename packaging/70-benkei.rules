@@ -1,0 +1,3 @@
+# Benkei writes converted keys to a virtual keyboard through /dev/uinput.
+# Let the input group use it (members can already read keyboards).
+KERNEL=="uinput", SUBSYSTEM=="misc", GROUP="input", MODE="0660", OPTIONS+="static_node=uinput"

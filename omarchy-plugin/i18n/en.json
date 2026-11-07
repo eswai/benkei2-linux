@@ -1,0 +1,7 @@
+{
+  "tooltip.kana": "Benkei: on (kana input)\nClick to suspend",
+  "tooltip.direct": "Benkei: on (direct input — H+J for kana)\nClick to suspend",
+  "tooltip.suspended": "Benkei: suspended\nClick to resume",
+  "tooltip.stopped": "Benkei is not running\nClick to start",
+  "tooltip.error": "Benkei: %1"
+}

@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "eswai.benkei",
+  "name": "Benkei",
+  "version": "0.1.0",
+  "author": "eswai",
+  "description": "Naginata-style kana input: shows whether Benkei is on and toggles it",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "BenkeiWidget.qml"
+  },
+  "barWidget": {
+    "displayName": "Benkei",
+    "description": "Naginata-style kana input on/off",
+    "category": "Compositor",
+    "defaultSection": "right",
+    "allowMultiple": false
+  }
+}
