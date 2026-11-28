@@ -8,18 +8,49 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use evdev::uinput::VirtualDevice;
-use evdev::{AttributeSet, Device, EventType, InputEvent, KeyCode};
+use evdev::{
+    AbsoluteAxisCode, AttributeSet, AttributeSetRef, Device, EventType, InputEvent, KeyCode, RelativeAxisCode,
+};
 
 use crate::daemon::Msg;
 use crate::log;
 
 pub const VIRTUAL_NAME: &str = "benkei virtual keyboard";
 
-/// A keyboard: has letter keys and Space (rules out power buttons, mice, ...).
+/// A keyboard: has letter keys and Space, and is not a pointing device.
+///
+/// Composite mice (e.g. Logitech Unifying / HID++ receivers) often advertise
+/// full keyboard keys alongside pointer axes on the same evdev node. Grabbing
+/// them would swallow pointer movement and clicks because our virtual device
+/// only forwards keyboard events.
 fn is_keyboard(dev: &Device) -> bool {
-    dev.supported_keys().is_some_and(|k| {
-        k.contains(KeyCode::KEY_A) && k.contains(KeyCode::KEY_Z) && k.contains(KeyCode::KEY_SPACE)
-    })
+    is_keyboard_caps(dev.supported_keys(), dev.supported_relative_axes(), dev.supported_absolute_axes())
+}
+
+fn is_keyboard_caps(
+    keys: Option<&AttributeSetRef<KeyCode>>,
+    rel: Option<&AttributeSetRef<RelativeAxisCode>>,
+    abs: Option<&AttributeSetRef<AbsoluteAxisCode>>,
+) -> bool {
+    let Some(keys) = keys else {
+        return false;
+    };
+    let has_letters =
+        keys.contains(KeyCode::KEY_A) && keys.contains(KeyCode::KEY_Z) && keys.contains(KeyCode::KEY_SPACE);
+    if !has_letters {
+        return false;
+    }
+    let has_pointer_rel = rel.is_some_and(|r| {
+        r.contains(RelativeAxisCode::REL_X) || r.contains(RelativeAxisCode::REL_Y)
+    });
+    let has_pointer_abs = abs.is_some_and(|a| {
+        a.contains(AbsoluteAxisCode::ABS_X)
+            || a.contains(AbsoluteAxisCode::ABS_Y)
+            || a.contains(AbsoluteAxisCode::ABS_MT_POSITION_X)
+            || a.contains(AbsoluteAxisCode::ABS_MT_POSITION_Y)
+    });
+    let has_mouse_btn = keys.contains(KeyCode::BTN_LEFT);
+    !(has_pointer_rel || has_pointer_abs || has_mouse_btn)
 }
 
 pub fn create_virtual() -> std::io::Result<VirtualDevice> {
@@ -102,4 +133,67 @@ pub fn spawn_scanner(
         }
         thread::sleep(Duration::from_secs(2));
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn letter_keys() -> AttributeSet<KeyCode> {
+        let mut keys = AttributeSet::new();
+        keys.insert(KeyCode::KEY_A);
+        keys.insert(KeyCode::KEY_Z);
+        keys.insert(KeyCode::KEY_SPACE);
+        keys
+    }
+
+    #[test]
+    fn plain_keyboard_is_accepted() {
+        let keys = letter_keys();
+        assert!(is_keyboard_caps(Some(&keys), None, None));
+    }
+
+    #[test]
+    fn keyboard_with_non_pointer_axes_is_accepted() {
+        let keys = letter_keys();
+        let mut rel = AttributeSet::new();
+        rel.insert(RelativeAxisCode::REL_WHEEL);
+        rel.insert(RelativeAxisCode::REL_DIAL);
+        let mut abs = AttributeSet::new();
+        abs.insert(AbsoluteAxisCode::ABS_VOLUME);
+        assert!(is_keyboard_caps(Some(&keys), Some(&rel), Some(&abs)));
+    }
+
+    #[test]
+    fn composite_mouse_with_rel_xy_is_rejected() {
+        let keys = letter_keys();
+        let mut rel = AttributeSet::new();
+        rel.insert(RelativeAxisCode::REL_X);
+        rel.insert(RelativeAxisCode::REL_Y);
+        assert!(!is_keyboard_caps(Some(&keys), Some(&rel), None));
+    }
+
+    #[test]
+    fn composite_mouse_with_btn_left_is_rejected() {
+        let mut keys = letter_keys();
+        keys.insert(KeyCode::BTN_LEFT);
+        assert!(!is_keyboard_caps(Some(&keys), None, None));
+    }
+
+    #[test]
+    fn composite_touch_device_is_rejected() {
+        let keys = letter_keys();
+        let mut abs = AttributeSet::new();
+        abs.insert(AbsoluteAxisCode::ABS_MT_POSITION_X);
+        abs.insert(AbsoluteAxisCode::ABS_MT_POSITION_Y);
+        assert!(!is_keyboard_caps(Some(&keys), None, Some(&abs)));
+    }
+
+    #[test]
+    fn non_keyboard_without_letters_is_rejected() {
+        let mut keys = AttributeSet::new();
+        keys.insert(KeyCode::KEY_POWER);
+        assert!(!is_keyboard_caps(Some(&keys), None, None));
+        assert!(!is_keyboard_caps(None, None, None));
+    }
 }
