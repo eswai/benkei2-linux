@@ -1,6 +1,6 @@
 [Unit]
 Description=Benkei naginata-style kana input
-Documentation=https://github.com/eswai/benkei
+Documentation=https://github.com/eswai/benkei2-linux
 PartOf=graphical-session.target
 After=graphical-session.target omarchy-fcitx5.service
 

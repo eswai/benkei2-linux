@@ -62,6 +62,9 @@ impl Naginata {
     }
 
     pub fn press(&mut self, kc: Key) -> Vec<Action> {
+        if !crate::table::is_naginata_key(kc) {
+            return Vec::new();
+        }
         if !self.pressed.contains(&kc) {
             self.pressed.push(kc);
         }
@@ -99,14 +102,20 @@ impl Naginata {
             }
         }
 
-        if self.input.len() > 1 || self.number_of_candidates(&self.input[0]) == 1 {
+        let mut out = Vec::new();
+        while self.input.len() > 1
+            || (self.input.len() == 1 && self.number_of_candidates(&self.input[0]) == 1)
+        {
             let first = self.input.remove(0);
-            return self.ng_type(&first);
+            out.extend(self.ng_type(&first));
         }
-        Vec::new()
+        out
     }
 
     pub fn release(&mut self, kc: Key) -> Vec<Action> {
+        if !crate::table::is_naginata_key(kc) {
+            return Vec::new();
+        }
         self.pressed.retain(|&k| k != kc);
 
         let mut out = Vec::new();
@@ -116,9 +125,16 @@ impl Naginata {
                 out.extend(self.ng_type(&group));
             }
         } else {
-            // An empty group separates what came before from what follows.
-            self.input.push(Vec::new());
-            if self.number_of_candidates(&self.input[0]) == 1 {
+            // An empty group separates what came before from what follows
+            // (avoid pushing duplicate empty groups).
+            if self.input.last().is_some_and(|l| !l.is_empty()) {
+                self.input.push(Vec::new());
+            }
+            if self
+                .input
+                .first()
+                .is_some_and(|first| !first.is_empty() && self.number_of_candidates(first) == 1)
+            {
                 let first = self.input.remove(0);
                 out.extend(self.ng_type(&first));
             }

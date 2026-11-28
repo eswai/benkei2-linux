@@ -10,8 +10,8 @@ macOS shortcuts have different Linux equivalents:
   Command+Up/Down           -> Control+Home / Control+End
   Shift+Command+Z (redo)    -> Control+Y
   Control+K / Control+J     -> F7 / F6 (katakana / hiragana in mozc)
-  Kana, Kana (reconvert)    -> Henkan
-  JIS_Kana / JIS_Eisu       -> ime: on / ime: off
+  JIS_Kana, JIS_Kana (reconvert) -> Henkan
+  JIS_Kana / JIS_Eisu            -> ime: on / ime: off
   other Command             -> Control, Option -> Alt
   Delete (backspace on mac) -> BackSpace, ForwardDelete -> Delete
 
@@ -62,6 +62,7 @@ def rewrite(actions):
     replace(cmd("DownArrow"), ctrl("End"))
     replace(ctrl("K"), [("tap", "F7")])
     replace(ctrl("J"), [("tap", "F6")])
+    replace([("tap", "JIS_Kana"), ("tap", "JIS_Kana")], [("tap", "Henkan")])
     replace([("tap", "Kana"), ("tap", "Kana")], [("tap", "Henkan")])
     replace([("tap", "JIS_Kana")], [("ime", "on")])
     replace([("tap", "JIS_Eisu")], [("ime", "off")])

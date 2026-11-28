@@ -61,21 +61,22 @@ impl Remapper {
         }
     }
 
-    pub fn set_table(&mut self, table: Table) {
+    pub fn set_table(&mut self, table: Table) -> Vec<Output> {
         self.ng.set_table(table);
-        self.reset_all_state();
+        self.reset_all_state()
     }
 
     pub fn enabled(&self) -> bool {
         self.enabled
     }
 
-    pub fn set_enabled(&mut self, enabled: bool) {
+    pub fn set_enabled(&mut self, enabled: bool) -> Vec<Output> {
         if self.enabled != enabled {
             // Key-ups are not tracked while disabled, so drop pressed state on every change.
-            self.reset_all_state();
             self.enabled = enabled;
+            return self.reset_all_state();
         }
+        Vec::new()
     }
 
     /// No chord in progress: a safe moment to re-read the IME mode.
@@ -83,15 +84,23 @@ impl Remapper {
         self.pressed.is_empty() && self.hj_buf.is_none() && self.ng.is_idle()
     }
 
-    fn reset_all_state(&mut self) {
+    fn reset_all_state(&mut self) -> Vec<Output> {
         self.ng.reset();
         self.pressed.clear();
         self.hj_buf = None;
+        self.allow_repeat = false;
+        std::mem::take(&mut self.synthetic)
+            .into_iter()
+            .map(|k| Output::Key(k, 0))
+            .collect()
     }
 
-    fn ctrl_shift_held(&self) -> bool {
+    fn ctrl_shift_only(&self) -> bool {
         let has = |a, b| self.modifiers.contains(&a) || self.modifiers.contains(&b);
-        has(keys::LEFTCTRL, keys::RIGHTCTRL) && has(keys::LEFTSHIFT, keys::RIGHTSHIFT)
+        has(keys::LEFTCTRL, keys::RIGHTCTRL)
+            && has(keys::LEFTSHIFT, keys::RIGHTSHIFT)
+            && !has(keys::LEFTALT, keys::RIGHTALT)
+            && !has(keys::LEFTMETA, keys::RIGHTMETA)
     }
 
     /// Handles one key event. `value`: 1 = down, 0 = up, 2 = autorepeat.
@@ -109,17 +118,11 @@ impl Remapper {
             return vec![Output::Pass];
         }
 
-        // Ctrl+Shift+1 enables, Ctrl+Shift+0 suspends.
-        if down && self.ctrl_shift_held() {
+        // Ctrl+Shift+1 enables, Ctrl+Shift+0 suspends (only when no Alt/Super is held).
+        if down && self.ctrl_shift_only() {
             match code {
-                keys::N1 => {
-                    self.set_enabled(true);
-                    return Vec::new();
-                }
-                keys::N0 => {
-                    self.set_enabled(false);
-                    return Vec::new();
-                }
+                keys::N1 => return self.set_enabled(true),
+                keys::N0 => return self.set_enabled(false),
                 _ => {}
             }
         }
@@ -129,23 +132,27 @@ impl Remapper {
             return vec![Output::Pass];
         }
 
+        let mut out = Vec::new();
+
         // The IME mode changed mid-chord: the held keys' key-ups would take the
         // other mode's path, so drop the pressed state.
         if self.last_mode != Some(mode) {
             self.last_mode = Some(mode);
-            self.reset_all_state();
+            out.extend(self.reset_all_state());
         }
 
         // With a modifier held, keys are plain shortcuts.
         if !self.modifiers.is_empty() {
             // This key-up would leave naginata's pressed state behind
             // (e.g. hold F, press Shift, release F). Drop it first.
-            self.reset_all_state();
-            return vec![Output::Pass];
+            out.extend(self.reset_all_state());
+            out.push(Output::Pass);
+            return out;
         }
 
         if !keys::is_typing_key(code) {
-            return vec![Output::Pass];
+            out.push(Output::Pass);
+            return out;
         }
 
         if down {
@@ -165,27 +172,31 @@ impl Remapper {
                 // suspended). Pass it through so nothing stays stuck, and
                 // drop naginata's state if the two disagree.
                 if self.ng.is_pressed(code) {
-                    self.reset_all_state();
+                    out.extend(self.reset_all_state());
                 }
-                return vec![Output::Pass];
+                out.push(Output::Pass);
+                return out;
             }
         }
 
         if mode == ImeMode::En {
-            if let Some(out) = self.handle_kana_on(code, value) {
+            if let Some(kana_out) = self.handle_kana_on(code, value) {
+                out.extend(kana_out);
                 return out;
             }
         }
 
         if mode == ImeMode::Ja && crate::table::is_naginata_key(code) {
             if !self.allow_repeat && self.key_repeat {
-                return Vec::new();
+                return out;
             }
             let actions = if down { self.ng.press(code) } else { self.ng.release(code) };
-            return self.perform(actions);
+            out.extend(self.perform(actions));
+            return out;
         }
 
-        vec![Output::Pass]
+        out.push(Output::Pass);
+        out
     }
 
     /// H+J pressed together in direct input mode switches to kana input.
@@ -193,14 +204,21 @@ impl Remapper {
     fn handle_kana_on(&mut self, code: Key, value: i32) -> Option<Vec<Output>> {
         if value != 0 {
             match self.hj_buf {
-                None if KANA_ON.contains(&code) => {
+                None if !self.key_repeat && KANA_ON.contains(&code) => {
                     self.hj_buf = Some(code);
                     Some(Vec::new())
                 }
                 None => None,
+                Some(held) if self.key_repeat && held == code => {
+                    // Held H/J entered autorepeat: flush the initial press and
+                    // pass this repeat through (keeping `held` in `self.pressed`).
+                    self.hj_buf = None;
+                    Some(vec![Output::Key(held, 1), Output::Pass])
+                }
                 Some(held) if held != code && KANA_ON.contains(&code) => {
-                    self.reset_all_state();
-                    Some(vec![Output::Ime(true)])
+                    let mut out = self.reset_all_state();
+                    out.push(Output::Ime(true));
+                    Some(out)
                 }
                 Some(held) => {
                     // Not a chord: type the held key, then this one, in order.
@@ -238,12 +256,7 @@ impl Remapper {
                     out.push(Output::Key(k, 0));
                 }
                 Action::Repeat(allow) => self.allow_repeat = allow,
-                Action::Reset => {
-                    self.reset_all_state();
-                    for k in std::mem::take(&mut self.synthetic) {
-                        out.push(Output::Key(k, 0));
-                    }
-                }
+                Action::Reset => out.extend(self.reset_all_state()),
                 Action::Character(s) => out.push(Output::Character(s)),
                 Action::Ime(on) => out.push(Output::Ime(on)),
                 Action::Unmatch => {}

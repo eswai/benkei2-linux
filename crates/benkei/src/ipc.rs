@@ -3,11 +3,13 @@
 //! Commands: `status`, `on`, `off`, `toggle`, `reload`, `watch`.
 //! `watch` keeps the connection open and sends a status line on every change.
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
+use std::os::unix::fs::FileTypeExt;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::Path;
 use std::sync::mpsc::{self, Sender};
 use std::thread;
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
@@ -29,7 +31,19 @@ pub fn serve(path: &Path, tx: Sender<Msg>) -> std::io::Result<()> {
     if UnixStream::connect(path).is_ok() {
         return Err(std::io::Error::new(std::io::ErrorKind::AddrInUse, "benkei is already running"));
     }
-    let _ = std::fs::remove_file(path);
+    match std::fs::symlink_metadata(path) {
+        Ok(m) if m.file_type().is_socket() => {
+            std::fs::remove_file(path)?;
+        }
+        Ok(_) => {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::AlreadyExists,
+                "socket path exists and is not a socket",
+            ));
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
     let listener = UnixListener::bind(path)?;
     thread::spawn(move || {
         for stream in listener.incoming().flatten() {
@@ -42,9 +56,16 @@ pub fn serve(path: &Path, tx: Sender<Msg>) -> std::io::Result<()> {
 
 fn handle_client(stream: UnixStream, tx: Sender<Msg>) {
     let Ok(read_half) = stream.try_clone() else { return };
+    let _ = read_half.set_read_timeout(Some(Duration::from_secs(5)));
+    let mut reader = BufReader::new(read_half);
     let mut writer = stream;
-    for line in BufReader::new(read_half).lines() {
-        let Ok(line) = line else { return };
+    let mut line = String::new();
+    loop {
+        line.clear();
+        let Ok(n) = (&mut reader).take(4096).read_line(&mut line) else { return };
+        if n == 0 {
+            return;
+        }
         let cmd = line.trim().to_string();
         if cmd == "watch" {
             let _ = tx.send(Msg::Watch(writer));

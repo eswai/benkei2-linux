@@ -244,3 +244,84 @@ fn non_typing_keys_pass() {
     let mut r = remapper();
     assert_eq!(r.handle(LEFT, 1, ImeMode::Ja), vec![Output::Pass]);
 }
+
+#[test]
+fn en_mode_hj_repeat_does_not_break() {
+    let mut r = remapper();
+    // Initial press is held back to detect H+J chord.
+    assert_eq!(r.handle(H, 1, ImeMode::En), vec![]);
+    // Autorepeat flushes initial press and passes the repeat through.
+    assert_eq!(r.handle(H, 2, ImeMode::En), vec![Output::Key(H, 1), Output::Pass]);
+    // Subsequent repeats pass through without re-buffering.
+    assert_eq!(r.handle(H, 2, ImeMode::En), vec![Output::Pass]);
+    // Release passes through cleanly.
+    assert_eq!(r.handle(H, 0, ImeMode::En), vec![Output::Pass]);
+    assert!(r.is_idle());
+}
+
+#[test]
+fn continuous_shift_flushes_without_empty_buffer_lag() {
+    let mut ng = ng();
+    // Holding Space: V (2 candidates: Space+V and Space+V+M), release V, then press K (Space+K = も).
+    assert_eq!(ng.press(SPACE), vec![]);
+    assert_eq!(ng.press(V), vec![]);
+    assert_eq!(ng.release(V), vec![]);
+    let on_k_press = ng.press(K);
+    // Both Space+V (、\n) and Space+K (も) flush immediately on K press.
+    assert_eq!(on_k_press, taps(&[COMMA, ENTER, M, O]));
+    assert_eq!(ng.release(K), vec![]);
+    assert_eq!(ng.release(SPACE), vec![]);
+    assert!(ng.is_idle());
+}
+
+#[test]
+fn reconversion_uses_henkan() {
+    let mut ng = ng();
+    assert_eq!(chord(&mut ng, &[D, F, I]), taps(&[HENKAN]));
+    assert_eq!(chord(&mut ng, &[C, V, I]), taps(&[HENKAN]));
+}
+
+#[test]
+fn ctrl_shift_shortcut_ignores_extra_modifiers() {
+    let mut r = remapper();
+    // Super+Ctrl+Shift+0 should not suspend Benkei.
+    r.handle(LEFTMETA, 1, ImeMode::Ja);
+    r.handle(LEFTCTRL, 1, ImeMode::Ja);
+    r.handle(LEFTSHIFT, 1, ImeMode::Ja);
+    assert_eq!(r.handle(N0, 1, ImeMode::Ja), vec![Output::Pass]);
+    assert!(r.enabled());
+    r.handle(LEFTSHIFT, 0, ImeMode::Ja);
+    r.handle(LEFTCTRL, 0, ImeMode::Ja);
+    r.handle(LEFTMETA, 0, ImeMode::Ja);
+
+    // Alt+Ctrl+Shift+0 should not suspend Benkei either.
+    r.handle(LEFTALT, 1, ImeMode::Ja);
+    r.handle(LEFTCTRL, 1, ImeMode::Ja);
+    r.handle(LEFTSHIFT, 1, ImeMode::Ja);
+    assert_eq!(r.handle(N0, 1, ImeMode::Ja), vec![Output::Pass]);
+    assert!(r.enabled());
+}
+
+#[test]
+fn synthetic_keys_released_on_reset_paths() {
+    let custom = Table::from_yaml(
+        "- mae: []\n  douji: [J]\n  type:\n    - press: Shift\n",
+    )
+    .unwrap();
+    let mut r = Remapper::new(custom.clone());
+    assert_eq!(r.handle(J, 1, ImeMode::Ja), vec![Output::Key(LEFTSHIFT, 1)]);
+    assert_eq!(r.set_enabled(false), vec![Output::Key(LEFTSHIFT, 0)]);
+
+    let mut r = Remapper::new(custom);
+    assert_eq!(r.handle(J, 1, ImeMode::Ja), vec![Output::Key(LEFTSHIFT, 1)]);
+    // Mode switch drops state and releases synthetic Shift.
+    assert_eq!(r.handle(A, 1, ImeMode::En), vec![Output::Key(LEFTSHIFT, 0), Output::Pass]);
+}
+
+#[test]
+fn non_naginata_key_does_not_panic() {
+    let mut ng = ng();
+    assert_eq!(ng.press(TAB), vec![]);
+    assert_eq!(ng.release(TAB), vec![]);
+    assert!(ng.is_idle());
+}

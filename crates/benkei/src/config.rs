@@ -10,6 +10,7 @@ const DEFAULT_CONFIG: &str = r#"# Benkei の設定。変更後は `benkei reload
 enabled = true
 
 # 対象キーボード名（部分一致）。空なら全キーボード
+# （接続済みキーボードの除外は `systemctl --user restart benkei` で反映されます）
 include = []
 # 対象外キーボード名（部分一致）
 exclude = []
@@ -34,12 +35,15 @@ impl Default for Config {
     }
 }
 
-pub fn config_dir() -> PathBuf {
+pub fn xdg_config_home() -> PathBuf {
     std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
         .unwrap_or_else(|| home().join(".config"))
-        .join("benkei")
+}
+
+pub fn config_dir() -> PathBuf {
+    xdg_config_home().join("benkei")
 }
 
 pub fn home() -> PathBuf {

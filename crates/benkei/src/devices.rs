@@ -57,15 +57,18 @@ pub fn scan(grabbed: &HashSet<PathBuf>, wants: &dyn Fn(&str) -> bool) -> Vec<(Pa
 pub fn spawn_reader(path: PathBuf, name: String, tx: Sender<Msg>, grabbed: Arc<Mutex<HashSet<PathBuf>>>) {
     grabbed.lock().unwrap().insert(path.clone());
     thread::spawn(move || {
-        if let Err(e) = read_device(&path, &name, &tx) {
+        let mut added = false;
+        if let Err(e) = read_device(&path, &name, &tx, &mut added) {
             log::debug(&format!("{} ({name}): {e}", path.display()));
         }
         grabbed.lock().unwrap().remove(&path);
-        let _ = tx.send(Msg::DeviceGone(name));
+        if added {
+            let _ = tx.send(Msg::DeviceGone(path));
+        }
     });
 }
 
-fn read_device(path: &Path, name: &str, tx: &Sender<Msg>) -> std::io::Result<()> {
+fn read_device(path: &Path, name: &str, tx: &Sender<Msg>, added: &mut bool) -> std::io::Result<()> {
     let mut dev = Device::open(path)?;
     // Grabbing while a key is down (e.g. the Enter that started us) would
     // leave it stuck down for the compositor. Wait for all keys to be up.
@@ -74,13 +77,12 @@ fn read_device(path: &Path, name: &str, tx: &Sender<Msg>) -> std::io::Result<()>
         thread::sleep(Duration::from_millis(20));
     }
     dev.grab()?;
-    let _ = tx.send(Msg::DeviceAdded(name.to_string()));
+    *added = true;
+    let _ = tx.send(Msg::DeviceAdded(path.to_path_buf(), name.to_string()));
     loop {
         for ev in dev.fetch_events()? {
-            if ev.event_type() == EventType::KEY {
-                if tx.send(Msg::Key(ev.code(), ev.value())).is_err() {
-                    return Ok(());
-                }
+            if ev.event_type() == EventType::KEY && tx.send(Msg::Key(ev.code(), ev.value())).is_err() {
+                return Ok(());
             }
         }
     }

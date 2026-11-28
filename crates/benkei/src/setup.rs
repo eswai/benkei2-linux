@@ -62,8 +62,10 @@ pub fn doctor() -> Result<(), String> {
 
     if all {
         println!("all good");
+        Ok(())
+    } else {
+        Err("some checks failed".into())
     }
-    Ok(())
 }
 
 fn which(cmd: &str) -> bool {
@@ -95,7 +97,7 @@ fn run(program: &str, args: &[&str]) -> Result<(), String> {
 
 pub fn omarchy_setup(plugin_dir: Option<&str>) -> Result<(), String> {
     let source = plugin_source(plugin_dir)?;
-    let plugins = config::home().join(".config/omarchy/plugins");
+    let plugins = config::xdg_config_home().join("omarchy/plugins");
     let target = plugins.join(PLUGIN_ID);
     std::fs::create_dir_all(&plugins).map_err(|e| e.to_string())?;
 

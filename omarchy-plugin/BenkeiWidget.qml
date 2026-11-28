@@ -28,9 +28,10 @@ BarWidget {
     root.running = true
     root.enabled = s.enabled === true
     root.ime = s.ime === "ja" ? "ja" : "en"
-    // Shown in the shared tooltip, which may render rich text: neutralize markup.
+    // Shown in the shared tooltip (Text.AutoText): neutralize angle brackets
+    // without HTML entities, which would display literally in plain-text mode.
     root.error = typeof s.error === "string"
-      ? s.error.slice(0, 200).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+      ? s.error.slice(0, 200).replace(/</g, "‹").replace(/>/g, "›")
       : ""
   }
 

@@ -9,7 +9,7 @@ use std::process::Command;
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use engine::{ImeMode, Output, Remapper};
 use evdev::uinput::VirtualDevice;
@@ -24,8 +24,8 @@ pub enum Msg {
     Key(u16, i32),
     Command(String, Sender<String>),
     Watch(UnixStream),
-    DeviceAdded(String),
-    DeviceGone(String),
+    DeviceAdded(PathBuf, String),
+    DeviceGone(PathBuf),
     Tick,
     Quit,
 }
@@ -35,7 +35,7 @@ struct Daemon {
     out: VirtualDevice,
     ime: Ime,
     mode: ImeMode,
-    keyboards: Vec<String>,
+    keyboards: Vec<(PathBuf, String)>,
     table_source: String,
     error: Option<String>,
     watchers: Vec<UnixStream>,
@@ -108,14 +108,14 @@ pub fn run() -> Result<(), String> {
                     d.watchers.push(stream);
                 }
             }
-            Msg::DeviceAdded(name) => {
+            Msg::DeviceAdded(path, name) => {
                 eprintln!("benkei: grabbed {name}");
-                d.keyboards.push(name);
+                d.keyboards.push((path, name));
             }
-            Msg::DeviceGone(name) => {
-                if let Some(i) = d.keyboards.iter().position(|n| *n == name) {
+            Msg::DeviceGone(path) => {
+                if let Some(i) = d.keyboards.iter().position(|(p, _)| *p == path) {
+                    let (_, name) = d.keyboards.remove(i);
                     eprintln!("benkei: released {name}");
-                    d.keyboards.remove(i);
                 }
             }
             Msg::Tick => {
@@ -139,9 +139,18 @@ impl Daemon {
         if value == 1 && self.remapper.is_idle() && self.remapper.enabled() {
             self.mode = self.ime.mode();
         }
-        for o in self.remapper.handle(code, value, self.mode) {
+        let outputs = self.remapper.handle(code, value, self.mode);
+        self.apply_outputs(outputs, Some((code, value)));
+    }
+
+    fn apply_outputs(&mut self, outputs: Vec<Output>, passthrough: Option<(u16, i32)>) {
+        for o in outputs {
             match o {
-                Output::Pass => self.emit(code, value),
+                Output::Pass => {
+                    if let Some((code, value)) = passthrough {
+                        self.emit(code, value);
+                    }
+                }
                 Output::Key(k, v) => self.emit(k, v),
                 Output::Ime(on) => {
                     self.ime.set(on);
@@ -165,22 +174,60 @@ impl Daemon {
         // Let keys already sent reach fcitx5 before switching it off.
         thread::sleep(Duration::from_millis(15));
         self.ime.set(false);
-        match Command::new("wtype").arg("--").arg(text).status() {
-            Ok(s) if s.success() => {}
-            Ok(s) => log::debug(&format!("wtype exited with {s}")),
+        // Bound execution time so a hung compositor / wtype never deadlocks
+        // the grabbed physical keyboards.
+        match Command::new("wtype").arg("--").arg(text).spawn() {
+            Ok(mut child) => {
+                let deadline = Instant::now() + Duration::from_millis(500);
+                loop {
+                    match child.try_wait() {
+                        Ok(Some(s)) => {
+                            if !s.success() {
+                                log::debug(&format!("wtype exited with {s}"));
+                            }
+                            break;
+                        }
+                        Ok(None) if Instant::now() < deadline => {
+                            thread::sleep(Duration::from_millis(5));
+                        }
+                        Ok(None) => {
+                            log::debug("wtype timed out; killing");
+                            let _ = child.kill();
+                            let _ = child.wait();
+                            break;
+                        }
+                        Err(e) => {
+                            log::debug(&format!("wtype wait: {e}"));
+                            let _ = child.kill();
+                            let _ = child.wait();
+                            break;
+                        }
+                    }
+                }
+            }
             Err(e) => log::debug(&format!("wtype: {e}")),
         }
+        // Give the compositor a moment to deliver wtype events before
+        // reactivating fcitx5 or sending follow-up uinput keys (e.g. Return).
+        thread::sleep(Duration::from_millis(10));
         self.ime.set(true);
         self.mode = ImeMode::Ja;
     }
 
     fn command(&mut self, cmd: &str) -> String {
         match cmd {
-            "on" => self.remapper.set_enabled(true),
-            "off" => self.remapper.set_enabled(false),
+            "on" => {
+                let out = self.remapper.set_enabled(true);
+                self.apply_outputs(out, None);
+            }
+            "off" => {
+                let out = self.remapper.set_enabled(false);
+                self.apply_outputs(out, None);
+            }
             "toggle" => {
                 let on = !self.remapper.enabled();
-                self.remapper.set_enabled(on);
+                let out = self.remapper.set_enabled(on);
+                self.apply_outputs(out, None);
             }
             "reload" => self.reload(),
             "status" | "" => {}
@@ -196,8 +243,10 @@ impl Daemon {
         let loaded = Config::load().and_then(|cfg| cfg.load_table().map(|t| (cfg, t)));
         match loaded {
             Ok((cfg, (table, source))) => {
-                self.remapper.set_table(table);
-                self.remapper.set_enabled(cfg.enabled);
+                let out = self.remapper.set_table(table);
+                self.apply_outputs(out, None);
+                let out = self.remapper.set_enabled(cfg.enabled);
+                self.apply_outputs(out, None);
                 self.table_source = source;
                 *self.config.lock().unwrap() = cfg;
                 self.error = None;
@@ -214,7 +263,7 @@ impl Daemon {
         Status {
             enabled: self.remapper.enabled(),
             ime: if self.mode == ImeMode::Ja { "ja" } else { "en" }.into(),
-            keyboards: self.keyboards.clone(),
+            keyboards: self.keyboards.iter().map(|(_, n)| n.clone()).collect(),
             table: self.table_source.clone(),
             error: self.error.clone(),
         }
